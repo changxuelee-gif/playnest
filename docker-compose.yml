@@ -1,0 +1,40 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: playnest-gamehub:latest
+    container_name: playnest-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_SITE_NAME: ${NEXT_PUBLIC_SITE_NAME:-PlayNest 游巢}
+      AUTH_SECRET: ${AUTH_SECRET:?请在 .env 中设置 AUTH_SECRET}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-support@playnest.example}
+      DATABASE_URL: file:/data/gamehub.db
+      UPLOAD_DIR: /data/uploads
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@playnest.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-PlayNest@2024}
+      ADMIN_NAME: ${ADMIN_NAME:-游巢管理员}
+      SEED_ON_START: "true"
+    volumes:
+      - gamehub-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  gamehub-data:

@@ -1,0 +1,215 @@
+// PlayNest 游巢 —— 数据模型
+// SQLite 不支持枚举，状态字段使用 String + zod 白名单校验。
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x", "debian-openssl-1.1.x"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  displayName  String
+  role         String   @default("user") // user | admin
+  status       String   @default("active") // active | disabled
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions  Session[]
+  games     Game[]
+  reviews   Review[]
+  comments  Comment[]
+  favorites Favorite[]
+  reports   Report[]
+  auditLogs AuditLog[]
+
+  @@index([role])
+  @@index([status])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String   @default("")
+  icon        String   @default("")
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  games Game[]
+
+  @@index([sortOrder])
+}
+
+model Game {
+  id        String @id @default(cuid())
+  authorId  String
+  title     String
+  slug      String @unique
+  summary   String @default("")
+  description String @default("")
+  categoryId String
+  tags      String @default("") // 逗号分隔
+
+  coverUrl       String @default("")
+  screenshotUrls String @default("[]") // JSON 数组
+  playUrl        String
+  sourceName     String @default("")
+  sourceUrl      String @default("")
+  developer      String @default("")
+  version        String @default("")
+
+  status       String  @default("draft") // draft | pending | rejected | approved | removed
+  rejectReason String  @default("")
+
+  embedStatus    String    @default("unknown") // unknown | embeddable | blocked | error
+  embedDetail    String    @default("")
+  embedCheckedAt DateTime?
+
+  contentChecked    Boolean @default(false)
+  screenshotChecked Boolean @default(false)
+  rightsConfirmed   Boolean @default(false)
+  securityChecked   Boolean @default(false)
+
+  featuredOrder Int?
+  views         Int      @default(0)
+  playCount     Int      @default(0)
+  publishedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  author      User        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  category    Category    @relation(fields: [categoryId], references: [id])
+  reviews     Review[]
+  comments    Comment[]
+  favorites   Favorite[]
+  playEvents  PlayEvent[]
+
+  @@index([status, publishedAt])
+  @@index([categoryId, status])
+  @@index([playCount])
+  @@index([featuredOrder])
+  @@index([authorId])
+}
+
+model Review {
+  id           String   @id @default(cuid())
+  gameId       String
+  userId       String?
+  anonymousKey String?
+  score        Int
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  game Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([gameId, userId])
+  @@unique([gameId, anonymousKey])
+  @@index([gameId])
+}
+
+model Comment {
+  id            String   @id @default(cuid())
+  gameId        String
+  userId        String?
+  anonymousName String   @default("游客")
+  content       String
+  status        String   @default("visible") // visible | hidden
+  createdAt     DateTime @default(now())
+
+  game Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([gameId, status, createdAt])
+  @@index([status])
+}
+
+model Favorite {
+  id           String   @id @default(cuid())
+  gameId       String
+  userId       String?
+  anonymousKey String?
+  createdAt    DateTime @default(now())
+
+  game Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([gameId, userId])
+  @@unique([gameId, anonymousKey])
+  @@index([userId])
+  @@index([anonymousKey])
+}
+
+model Report {
+  id           String   @id @default(cuid())
+  reporterId   String?
+  anonymousKey String?
+  targetType   String // game | comment
+  targetId     String
+  reason       String
+  detail       String   @default("")
+  status       String   @default("open") // open | resolved | dismissed
+  handleNote   String   @default("")
+  createdAt    DateTime @default(now())
+  handledAt    DateTime?
+
+  reporter User? @relation(fields: [reporterId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+}
+
+model PlayEvent {
+  id         String   @id @default(cuid())
+  gameId     String
+  sessionKey String
+  kind       String   @default("play") // play | view
+  date       String // yyyy-mm-dd（按日聚合，不保存 IP）
+  playedAt   DateTime @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, sessionKey, date, kind])
+  @@index([date, kind])
+  @@index([gameId, kind])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  adminId    String
+  action     String
+  entityType String
+  entityId   String
+  metadata   String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  admin User @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+model Setting {
+  key       String   @id
+  value     String   @default("")
+  updatedAt DateTime @updatedAt
+}
