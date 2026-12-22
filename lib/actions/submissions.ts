@@ -47,11 +47,13 @@ export async function saveGameAction(_prev: ActionState, formData: FormData): Pr
   const user = await getCurrentUser();
   if (!user) return { error: "请先登录后再投稿" };
 
-  const limit = rateLimit(`submit:${user.id}`, 12, 10 * 60 * 1000);
-  if (!limit.ok) return { error: `提交过于频繁，请 ${limit.retryAfter} 秒后再试` };
-
   const intent = formData.get("intent") === "submit" ? "submit" : "draft";
   const id = String(formData.get("id") || "").trim() || undefined;
+
+  // 草稿保存/编辑与正式提交分开限流：反复保存草稿不应消耗提交配额
+  const limitKey = intent === "submit" ? `submit:${user.id}` : `draft:${user.id}`;
+  const limit = rateLimit(limitKey, intent === "submit" ? 12 : 120, 10 * 60 * 1000);
+  if (!limit.ok) return { error: `提交过于频繁，请 ${limit.retryAfter} 秒后再试` };
 
   const payload = {
     id,
@@ -71,14 +73,28 @@ export async function saveGameAction(_prev: ActionState, formData: FormData): Pr
   };
 
   const schema = intent === "submit" ? gameSubmitSchema : gameDraftSchema;
+  const values: Record<string, string> = {
+    title: payload.title,
+    summary: payload.summary,
+    description: payload.description,
+    categoryId: payload.categoryId,
+    tags: payload.tags,
+    coverUrl: payload.coverUrl,
+    screenshotUrls: payload.screenshotUrls,
+    playUrl: payload.playUrl,
+    sourceName: payload.sourceName,
+    sourceUrl: payload.sourceUrl,
+    developer: payload.developer,
+    version: payload.version,
+  };
   const parsed = schema.safeParse(payload);
   if (!parsed.success) {
-    return { error: "请检查表单", fields: flattenErrors(parsed.error) };
+    return { error: "请检查表单", fields: flattenErrors(parsed.error), values };
   }
   const data = parsed.data;
 
   const category = await prisma.category.findUnique({ where: { id: data.categoryId } });
-  if (!category) return { error: "分类不存在", fields: { categoryId: "请选择有效分类" } };
+  if (!category) return { error: "分类不存在，请重新选择", fields: { categoryId: "请选择有效分类" }, values };
 
   let existing: import("@prisma/client").Game | null = null;
   if (id) {
@@ -99,7 +115,7 @@ export async function saveGameAction(_prev: ActionState, formData: FormData): Pr
   if (intent === "submit" || data.playUrl !== existing?.playUrl) {
     const safe = await checkExternalUrl(data.playUrl);
     if (!safe.ok) {
-      return { error: safe.reason, fields: { playUrl: safe.reason } };
+      return { error: safe.reason, fields: { playUrl: safe.reason }, values };
     }
     const probe = await probeEmbeddability(safe.url.toString());
     embedStatus = probe.status;
@@ -145,5 +161,5 @@ export async function saveGameAction(_prev: ActionState, formData: FormData): Pr
   if (intent === "submit") {
     redirect("/account/submissions?submitted=1");
   }
-  return { ok: true, message: "草稿已保存，可稍后继续完善。" };
+  return { ok: true, message: "草稿已保存，可稍后继续完善。", values };
 }

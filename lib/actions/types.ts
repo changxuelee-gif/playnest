@@ -3,6 +3,8 @@ export type ActionState = {
   error?: string;
   message?: string;
   fields?: Record<string, string>;
+  /** 校验失败时回传已填内容，避免用户重填 */
+  values?: Record<string, string>;
 };
 
 export const emptyState: ActionState = {};

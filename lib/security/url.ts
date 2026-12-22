@@ -4,6 +4,7 @@
  */
 import { lookup } from "node:dns/promises";
 import net from "node:net";
+import { APP_URL } from "@/lib/config";
 
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
@@ -178,6 +179,21 @@ export async function probeEmbeddability(raw: string): Promise<EmbedProbeResult>
 
     const blocked = blockedByHeaders(response.headers);
     if (blocked) {
+      // 同源页面（例如平台自己托管的示例游戏）常带 frame-ancestors 'self'，
+      // 这类页面在本站 iframe 中可以正常加载，不应判为禁止嵌入。
+      const xfo = (response.headers.get("x-frame-options") || "").toUpperCase();
+      const csp = (response.headers.get("content-security-policy") || "").toLowerCase();
+      const selfHost = new URL(APP_URL).host === check.url.host;
+      const forbidsEveryone = /frame-ancestors[^;]*'none'/.test(csp) || xfo === "DENY";
+      const allowsSelf = /frame-ancestors[^;]*'self'/.test(csp) || xfo === "SAMEORIGIN";
+      if (selfHost && allowsSelf && !forbidsEveryone) {
+        return {
+          status: "embeddable",
+          detail: "同源页面，允许本站 iframe 嵌入（frame-ancestors 'self'）",
+          finalUrl: check.url.toString(),
+          httpStatus: response.status,
+        };
+      }
       return {
         status: "blocked",
         detail: blocked,

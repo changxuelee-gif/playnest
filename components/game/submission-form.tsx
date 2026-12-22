@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { AlertCircle, Save, Send } from "lucide-react";
 import { saveGameAction } from "@/lib/actions/submissions";
 import { useActionForm } from "@/lib/forms/use-action-form";
@@ -9,6 +10,22 @@ import { Button } from "@/components/ui/button";
 import { CoverUpload, ScreenshotsField } from "@/components/game/image-upload";
 
 type CategoryOption = { id: string; name: string };
+
+const FIELD_LABELS: Record<string, string> = {
+  title: "游戏名称",
+  summary: "一句话简介",
+  description: "详细说明",
+  categoryId: "分类",
+  tags: "标签",
+  coverUrl: "封面图",
+  screenshotUrls: "游戏截图",
+  playUrl: "游戏网址",
+  sourceName: "来源名称",
+  sourceUrl: "来源主页",
+  developer: "开发商 / 作者",
+  version: "版本号",
+  rightsConfirmed: "版权与合规",
+};
 
 export type SubmissionDefaults = {
   id?: string;
@@ -37,6 +54,24 @@ export function SubmissionForm({
 }) {
   const { state, pending, onSubmit } = useActionForm(saveGameAction);
 
+  // 校验失败时滚动并聚焦到第一个出错字段，避免用户只看到一句「请检查表单」
+  useEffect(() => {
+    if (!state.fields) return;
+    const first = Object.keys(state.fields)[0];
+    const el = first ? document.getElementById(first) : null;
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+  }, [state]);
+
+  const fieldErrorList = state.fields
+    ? Object.entries(state.fields).map(([key, message]) => ({
+        key: key,
+        label: FIELD_LABELS[key] || key,
+        message: message,
+      }))
+    : [];
+
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       {defaults.id ? <input type="hidden" name="id" value={defaults.id} /> : null}
@@ -47,7 +82,18 @@ export function SubmissionForm({
           className="flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <span>{state.error}</span>
+          <div className="space-y-1">
+            <p className="font-medium">{state.error}</p>
+            {fieldErrorList.length ? (
+              <ul className="list-inside list-disc space-y-0.5 text-danger/90">
+                {fieldErrorList.map((item) => (
+                  <li key={item.key}>
+                    {item.label}：{item.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         </div>
       ) : null}
       {state.ok && state.message ? (
@@ -135,7 +181,9 @@ export function SubmissionForm({
             maxLength={4000}
             defaultValue={defaults.description}
             placeholder="玩法介绍、操作方式、预计时长等"
+            invalid={Boolean(state.fields?.description)}
           />
+          <FieldError message={state.fields?.description} />
         </Field>
 
         <div className="grid gap-3 sm:grid-cols-2">
