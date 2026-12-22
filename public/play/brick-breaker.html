@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B1020" />
+    <title>霓虹打砖块 · 网页小游戏</title>
+    <style>
+      :root {
+        --night: #0b1020; --surface: #141b2e; --raised: #1c2540;
+        --ink: #f4f7ff; --muted: #9aa7c2; --brand: #7c5cfc; --aqua: #22d3ee; --line: rgba(255,255,255,.08);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        background: radial-gradient(120% 80% at 10% 0%, rgba(124,92,252,.22), transparent 60%),
+                    radial-gradient(90% 70% at 92% 6%, rgba(34,211,238,.14), transparent 60%), var(--night);
+        color: var(--ink);
+        font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 12px 18px;
+        -webkit-tap-highlight-color: transparent;
+      }
+      header { width: 100%; max-width: 620px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 19px; }
+      .stats { display: flex; gap: 8px; }
+      .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13px; color: var(--muted); }
+      .stat b { color: var(--ink); font-variant-numeric: tabular-nums; }
+      .stage { position: relative; width: 100%; max-width: 620px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; box-shadow: 0 24px 60px -30px rgba(0,0,0,.9); }
+      canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: none; }
+      .overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(6,9,20,.82); backdrop-filter: blur(6px); padding: 18px; }
+      .overlay.show { display: flex; }
+      .card { background: var(--raised); border: 1px solid rgba(124,92,252,.35); border-radius: 16px; padding: 22px; text-align: center; max-width: 320px; }
+      .card h2 { margin: 0 0 6px; font-size: 21px; color: var(--aqua); }
+      .card p { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+      button { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; transition: transform .15s, border-color .15s; }
+      button:hover { border-color: rgba(124,92,252,.6); }
+      button:active { transform: translateY(1px); }
+      button:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+      button.primary { background: linear-gradient(135deg, #7c5cfc, #5b3fe0); border-color: transparent; font-weight: 600; }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+      .hint { color: var(--muted); font-size: 12px; text-align: center; margin: 0; line-height: 1.7; padding: 0 12px; }
+      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+      @media (max-width: 700px) { .hint { display: none; } h1 { font-size: 17px; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>霓虹打砖块</h1>
+      <div class="stats">
+        <div class="stat">得分 <b id="score">0</b></div>
+        <div class="stat">生命 <b id="lives">3</b></div>
+        <div class="stat">最高 <b id="best">0</b></div>
+      </div>
+    </header>
+
+    <div class="stage">
+      <canvas id="board" role="img" aria-label="打砖块棋盘"></canvas>
+      <div class="overlay" id="overlay">
+        <div class="card">
+          <h2 id="overlayTitle"></h2>
+          <p id="overlayText"></p>
+          <button class="primary" id="startBtn">开始游戏</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <button id="restartBtn">重新开始</button>
+    </div>
+    <p class="hint">鼠标移动或 ← → 控制挡板，空格 / 点击发射球 · 手机可直接拖动挡板 · 打光所有砖块即可通关</p>
+    <p class="sr-only" id="live" aria-live="polite"></p>
+
+    <script>
+      "use strict";
+      const canvas = document.getElementById("board");
+      const ctx = canvas.getContext("2d");
+      const scoreEl = document.getElementById("score");
+      const livesEl = document.getElementById("lives");
+      const bestEl = document.getElementById("best");
+      const overlay = document.getElementById("overlay");
+      const overlayTitle = document.getElementById("overlayTitle");
+      const overlayText = document.getElementById("overlayText");
+      const startBtn = document.getElementById("startBtn");
+      const liveEl = document.getElementById("live");
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      const W = 620;
+      const H = 420;
+      const COLS = 10;
+      const ROWS = 5;
+      const COLORS = ["#7c5cfc", "#22d3ee", "#34d399", "#fbbf24", "#fb7185"];
+
+      let state = null;
+      let rafId = 0;
+      let keyLeft = false;
+      let keyRight = false;
+
+      function best() {
+        try { return Number(localStorage.getItem("brick.best") || 0); } catch (e) { return 0; }
+      }
+      function saveBest(v) {
+        try { if (v > best()) localStorage.setItem("brick.best", String(v)); } catch (e) { /* 忽略 */ }
+      }
+
+      function buildBricks() {
+        const bricks = [];
+        const padX = 24;
+        const gap = 6;
+        const bw = (W - padX * 2 - gap * (COLS - 1)) / COLS;
+        const bh = 18;
+        for (let r = 0; r < ROWS; r += 1) {
+          for (let c = 0; c < COLS; c += 1) {
+            bricks.push({
+              x: padX + c * (bw + gap),
+              y: 52 + r * (bh + gap),
+              w: bw,
+              h: bh,
+              color: COLORS[r % COLORS.length],
+              alive: true,
+            });
+          }
+        }
+        return bricks;
+      }
+
+      function reset() {
+        state = {
+          paddle: { x: W / 2 - 52, y: H - 34, w: 104, h: 12, speed: 7 },
+          ball: { x: W / 2, y: H - 58, r: 7, vx: 0, vy: 0, launched: false },
+          bricks: buildBricks(),
+          score: 0,
+          lives: 3,
+          over: false,
+          won: false,
+        };
+        overlay.classList.add("show");
+        overlayTitle.textContent = "准备开始";
+        overlayText.textContent = "移动挡板接住小球，打光所有砖块即可通关。三命用完结束。";
+        startBtn.textContent = "开始游戏";
+        scoreEl.textContent = "0";
+        livesEl.textContent = "3";
+        bestEl.textContent = String(best());
+        draw();
+        cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(loop);
+      }
+
+      function launch() {
+        if (!state || state.over || state.won) return;
+        if (!state.ball.launched) {
+          state.ball.launched = true;
+          const angle = (-55 * Math.PI) / 180;
+          const speed = 6.4;
+          state.ball.vx = Math.cos(angle) * speed;
+          state.ball.vy = Math.sin(angle) * speed;
+          overlay.classList.remove("show");
+        }
+      }
+
+      function resize() {
+        const width = canvas.parentElement.clientWidth;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.height = (width * (H / W)) + "px";
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(width * (H / W) * dpr);
+        ctx.setTransform((width * dpr) / W, 0, 0, (width * dpr) / W, 0, 0);
+        draw();
+      }
+
+      function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, W, H);
+        const bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, "#101a2d");
+        bg.addColorStop(1, "#0c1424");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        state.bricks.forEach((b) => {
+          if (!b.alive) return;
+          ctx.fillStyle = b.color;
+          ctx.globalAlpha = 0.92;
+          roundRect(b.x, b.y, b.w, b.h, 5);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = "rgba(255,255,255,.22)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        });
+
+        const paddle = state.paddle;
+        const pg = ctx.createLinearGradient(paddle.x, 0, paddle.x + paddle.w, 0);
+        pg.addColorStop(0, "#7c5cfc");
+        pg.addColorStop(1, "#22d3ee");
+        ctx.fillStyle = pg;
+        roundRect(paddle.x, paddle.y, paddle.w, paddle.h, 6);
+        ctx.fill();
+
+        const ball = state.ball;
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+        ctx.fillStyle = "#f4f7ff";
+        ctx.shadowColor = "#22d3ee";
+        ctx.shadowBlur = reduceMotion ? 0 : 16;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      function step() {
+        const b = state.ball;
+        const p = state.paddle;
+        if (keyLeft) p.x -= p.speed;
+        if (keyRight) p.x += p.speed;
+        p.x = Math.max(0, Math.min(W - p.w, p.x));
+
+        if (!b.launched) {
+          b.x = p.x + p.w / 2;
+          b.y = p.y - 16;
+          draw();
+          return;
+        }
+
+        b.x += b.vx;
+        b.y += b.vy;
+
+        if (b.x - b.r <= 0) { b.x = b.r; b.vx = Math.abs(b.vx); beep(400, 0.03); }
+        if (b.x + b.r >= W) { b.x = W - b.r; b.vx = -Math.abs(b.vx); beep(400, 0.03); }
+        if (b.y - b.r <= 0) { b.y = b.r; b.vy = Math.abs(b.vy); beep(400, 0.03); }
+
+        if (b.vy > 0 && b.y + b.r >= p.y && b.y - b.r <= p.y + p.h && b.x >= p.x && b.x <= p.x + p.w) {
+          const hit = (b.x - (p.x + p.w / 2)) / (p.w / 2);
+          const speed = Math.min(11, Math.hypot(b.vx, b.vy) * 1.02);
+          const angle = hit * (Math.PI / 3);
+          b.vx = Math.sin(angle) * speed;
+          b.vy = -Math.cos(angle) * speed;
+          beep(620, 0.04);
+        }
+
+        for (const brick of state.bricks) {
+          if (!brick.alive) continue;
+          if (b.x + b.r > brick.x && b.x - b.r < brick.x + brick.w && b.y + b.r > brick.y && b.y - b.r < brick.y + brick.h) {
+            brick.alive = false;
+            state.score += 10;
+            scoreEl.textContent = String(state.score);
+            const overlapX = Math.min(b.x + b.r - brick.x, brick.x + brick.w - (b.x - b.r));
+            const overlapY = Math.min(b.y + b.r - brick.y, brick.y + brick.h - (b.y - b.r));
+            if (overlapX < overlapY) b.vx = -b.vx;
+            else b.vy = -b.vy;
+            beep(760, 0.04);
+            break;
+          }
+        }
+
+        if (b.y - b.r > H) {
+          state.lives -= 1;
+          livesEl.textContent = String(state.lives);
+          beep(180, 0.18);
+          if (state.lives <= 0) {
+            state.over = true;
+            finalize("挑战结束", `本局 ${state.score} 分，共打掉 ${state.bricks.filter((x) => !x.alive).length} 块砖。`);
+            return;
+          }
+          b.launched = false;
+          b.vx = 0;
+          b.vy = 0;
+          p.x = W / 2 - p.w / 2;
+        }
+
+        if (state.bricks.every((x) => !x.alive)) {
+          state.won = true;
+          finalize("全部打光！", `用 ${3 - state.lives + 1} 条命完成，得分 ${state.score}。`);
+        }
+
+        draw();
+      }
+
+      function finalize(title, text) {
+        saveBest(state.score);
+        bestEl.textContent = String(best());
+        overlayTitle.textContent = title;
+        overlayText.textContent = text;
+        startBtn.textContent = "再来一局";
+        overlay.classList.add("show");
+        liveEl.textContent = title + " " + text;
+      }
+
+      function loop() {
+        if (state && !state.over && !state.won) step();
+        rafId = requestAnimationFrame(loop);
+      }
+
+      let audioCtx = null;
+      function beep(freq, dur) {
+        try {
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            audioCtx = new Ctx();
+          }
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "square";
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(0.03, now + 0.008);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + (dur || 0.05));
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + (dur || 0.06));
+        } catch (e) { /* 忽略音频错误 */ }
+      }
+
+      function pointerX(clientX) {
+        const rect = canvas.getBoundingClientRect();
+        const x = ((clientX - rect.left) / rect.width) * W;
+        state.paddle.x = Math.max(0, Math.min(W - state.paddle.w, x - state.paddle.w / 2));
+      }
+
+      canvas.addEventListener("pointermove", (e) => { if (state) pointerX(e.clientX); });
+      canvas.addEventListener("pointerdown", (e) => { if (state) { pointerX(e.clientX); launch(); } });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowLeft") { keyLeft = true; e.preventDefault(); }
+        if (e.key === "ArrowRight") { keyRight = true; e.preventDefault(); }
+        if (e.key === " ") { e.preventDefault(); launch(); }
+      });
+      window.addEventListener("keyup", (e) => {
+        if (e.key === "ArrowLeft") keyLeft = false;
+        if (e.key === "ArrowRight") keyRight = false;
+      });
+
+      startBtn.addEventListener("click", () => {
+        if (state && (state.over || state.won)) reset();
+        launch();
+      });
+      document.getElementById("restartBtn").addEventListener("click", reset);
+      window.addEventListener("resize", resize);
+
+      reset();
+      resize();
+    </script>
+  </body>
+</html>

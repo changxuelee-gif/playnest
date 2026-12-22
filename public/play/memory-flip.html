@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B1020" />
+    <title>记忆翻牌 · 网页小游戏</title>
+    <style>
+      :root {
+        --night: #0b1020; --surface: #141b2e; --raised: #1c2540;
+        --ink: #f4f7ff; --muted: #9aa7c2; --brand: #7c5cfc; --aqua: #22d3ee; --ok: #34d399; --line: rgba(255,255,255,.08);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        background: radial-gradient(120% 80% at 8% 0%, rgba(124,92,252,.22), transparent 60%),
+                    radial-gradient(90% 70% at 94% 6%, rgba(34,211,238,.14), transparent 60%), var(--night);
+        color: var(--ink);
+        font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 12px 20px;
+        -webkit-tap-highlight-color: transparent;
+      }
+      header { width: 100%; max-width: 520px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 19px; }
+      .stats { display: flex; gap: 8px; flex-wrap: wrap; }
+      .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13px; color: var(--muted); }
+      .stat b { color: var(--ink); font-variant-numeric: tabular-nums; }
+      .board {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+        width: 100%; max-width: 520px; padding: 12px;
+        background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+        box-shadow: 0 24px 60px -30px rgba(0,0,0,.9);
+      }
+      .card {
+        position: relative; aspect-ratio: 1 / 1; border-radius: 12px; border: 1px solid var(--line);
+        background: var(--raised); color: var(--ink); font-size: clamp(22px, 7vw, 34px);
+        display: flex; align-items: center; justify-content: center; cursor: pointer;
+        transition: transform .18s ease, border-color .18s ease, background .18s ease;
+        user-select: none;
+      }
+      .card:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+      .card:hover:not(:disabled) { border-color: rgba(124,92,252,.55); }
+      .card.flipped { background: linear-gradient(135deg, #2a3557, #1c2540); border-color: rgba(124,92,252,.5); }
+      .card.matched { background: rgba(52,211,153,.16); border-color: rgba(52,211,153,.5); cursor: default; }
+      .card.hidden-face::after { content: "?"; color: var(--muted); font-size: .8em; }
+      .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(6,9,20,.82); backdrop-filter: blur(6px); padding: 18px; }
+      .overlay.show { display: flex; }
+      .panel { background: var(--raised); border: 1px solid rgba(124,92,252,.35); border-radius: 16px; padding: 22px; text-align: center; max-width: 320px; }
+      .panel h2 { margin: 0 0 6px; font-size: 21px; color: var(--ok); }
+      .panel p { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+      button { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; transition: transform .15s, border-color .15s; }
+      button:hover { border-color: rgba(124,92,252,.6); }
+      button:active { transform: translateY(1px); }
+      button:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+      button.primary { background: linear-gradient(135deg, #7c5cfc, #5b3fe0); border-color: transparent; font-weight: 600; }
+      .hint { color: var(--muted); font-size: 12px; text-align: center; margin: 0; line-height: 1.7; padding: 0 12px; }
+      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+      @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>记忆翻牌</h1>
+      <div class="stats">
+        <div class="stat">步数 <b id="moves">0</b></div>
+        <div class="stat">用时 <b id="time">0s</b></div>
+        <div class="stat">最佳 <b id="best">—</b></div>
+      </div>
+    </header>
+
+    <div class="board" id="board" role="grid" aria-label="记忆翻牌棋盘"></div>
+
+    <div>
+      <button id="restartBtn">重新开始</button>
+    </div>
+    <p class="hint">点击卡片翻开，找出一对相同图案即配对成功 · 步数越少越好，全部配对完成即通关</p>
+    <p class="sr-only" id="live" aria-live="polite"></p>
+
+    <div class="overlay" id="overlay">
+      <div class="panel">
+        <h2>全部配对！</h2>
+        <p id="overlayText"></p>
+        <button class="primary" id="againBtn">再玩一次</button>
+      </div>
+    </div>
+
+    <script>
+      "use strict";
+      const SYMBOLS = ["🐳", "🌙", "🍀", "🎈", "🚀", "🍉", "🎧", "🦊"];
+      const board = document.getElementById("board");
+      const movesEl = document.getElementById("moves");
+      const timeEl = document.getElementById("time");
+      const bestEl = document.getElementById("best");
+      const overlay = document.getElementById("overlay");
+      const overlayText = document.getElementById("overlayText");
+      const liveEl = document.getElementById("live");
+
+      let state = null;
+      let timerId = 0;
+
+      function bestMoves() {
+        try { return Number(localStorage.getItem("memory.best") || 0); } catch (e) { return 0; }
+      }
+      function saveBest(v) {
+        try { if (!bestMoves() || v < bestMoves()) localStorage.setItem("memory.best", String(v)); } catch (e) { /* 忽略 */ }
+      }
+
+      function shuffle(list) {
+        const arr = list.slice();
+        for (let i = arr.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+      }
+
+      function reset() {
+        const deck = shuffle(SYMBOLS.concat(SYMBOLS));
+        state = { deck, flipped: [], matched: 0, moves: 0, startedAt: 0, locked: false, done: false };
+        movesEl.textContent = "0";
+        timeEl.textContent = "0s";
+        bestEl.textContent = bestMoves() ? bestMoves() + " 步" : "—";
+        overlay.classList.remove("show");
+        board.innerHTML = "";
+        deck.forEach((symbol, index) => {
+          const card = document.createElement("button");
+          card.className = "card hidden-face";
+          card.type = "button";
+          card.dataset.index = String(index);
+          card.dataset.symbol = symbol;
+          card.setAttribute("role", "gridcell");
+          card.setAttribute("aria-label", "第 " + (index + 1) + " 张牌，未翻开");
+          card.addEventListener("click", () => flip(card));
+          board.appendChild(card);
+        });
+        clearInterval(timerId);
+        timerId = 0;
+      }
+
+      function startTimer() {
+        if (timerId) return;
+        state.startedAt = Date.now();
+        timerId = setInterval(() => {
+          const seconds = Math.floor((Date.now() - state.startedAt) / 1000);
+          timeEl.textContent = seconds + "s";
+        }, 500);
+      }
+
+      function flip(card) {
+        if (!state || state.locked || state.done) return;
+        if (card.classList.contains("flipped") || card.classList.contains("matched")) return;
+        startTimer();
+        state.flipped.push(card);
+        card.classList.remove("hidden-face");
+        card.classList.add("flipped");
+        card.textContent = card.dataset.symbol;
+        card.setAttribute("aria-label", "第 " + (Number(card.dataset.index) + 1) + " 张牌，" + card.dataset.symbol);
+
+        if (state.flipped.length < 2) return;
+        state.moves += 1;
+        movesEl.textContent = String(state.moves);
+        const [a, b] = state.flipped;
+        if (a.dataset.symbol === b.dataset.symbol) {
+          a.classList.add("matched");
+          b.classList.add("matched");
+          a.disabled = true;
+          b.disabled = true;
+          state.matched += 1;
+          state.flipped = [];
+          liveEl.textContent = "配对成功";
+          if (state.matched === SYMBOLS.length) finish();
+          return;
+        }
+        state.locked = true;
+        setTimeout(() => {
+          [a, b].forEach((c) => {
+            c.classList.remove("flipped");
+            c.classList.add("hidden-face");
+            c.textContent = "";
+            c.setAttribute("aria-label", "第 " + (Number(c.dataset.index) + 1) + " 张牌，未翻开");
+          });
+          state.flipped = [];
+          state.locked = false;
+          liveEl.textContent = "没有配对，已翻回";
+        }, 720);
+      }
+
+      function finish() {
+        state.done = true;
+        clearInterval(timerId);
+        timerId = 0;
+        const seconds = Math.floor((Date.now() - state.startedAt) / 1000);
+        const improved = !bestMoves() || state.moves < bestMoves();
+        saveBest(state.moves);
+        bestEl.textContent = bestMoves() + " 步";
+        overlayText.textContent = "用 " + state.moves + " 步、" + seconds + " 秒完成" + (improved ? "，刷新了最佳记录。" : "。");
+        overlay.classList.add("show");
+        liveEl.textContent = "全部配对完成，共 " + state.moves + " 步";
+      }
+
+      document.getElementById("restartBtn").addEventListener("click", reset);
+      document.getElementById("againBtn").addEventListener("click", reset);
+      reset();
+    </script>
+  </body>
+</html>
